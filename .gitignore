@@ -2,3 +2,11 @@
 *.pyc
 __pycache__/
 .venv/
+
+# Airflow runtime state (directory placeholders are tracked with .gitkeep)
+airflow/logs/*
+!airflow/logs/.gitkeep
+airflow/config/*
+!airflow/config/.gitkeep
+airflow/plugins/*
+!airflow/plugins/.gitkeep

@@ -195,7 +195,7 @@ Version control from the first commit. A CI step that lints the DAGs and runs a 
 
 Each phase ends with something working and verified, so the project is useful even if it stops partway. Snapshot the VM first.
 
-- [ ] **1. Foundation:** (VM and Docker already in place) compose with RustFS (`raw`, `clean` buckets, access key), ClickHouse (init DDL, `eq_daily`) and Airflow (LocalExecutor, connections to RustFS and ClickHouse). Check S3 access from boto3.
+- [x] **1. Foundation:** (VM and Docker already in place) compose with RustFS (`raw`, `clean` buckets, access key), ClickHouse (init DDL, `eq_daily`) and Airflow (LocalExecutor, connections to RustFS and ClickHouse). Check S3 access from boto3.
 - [ ] **2. Equities, no Spark:** DAG downloads one day to RustFS, validates with clear failure messages, loads ClickHouse with a Python task, writes `load_log` on every run.
 - [ ] **3. Spark:** master and worker; PySpark job reads raw from RustFS via `s3a` (needs `hadoop-aws` and AWS SDK jars matching the Spark version, and path-style access) and writes partitioned Parquet; Airflow triggers it; ClickHouse loads from Parquet. Then backfill equities over multiple years and measure.
 - [ ] **4. F&O:** ingest, validate, transform, load, join to equities. Start with 3 years.

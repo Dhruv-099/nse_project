@@ -1,0 +1,7 @@
+# Runtime state is bind-mounted at run time, not baked into the image.
+logs/
+config/
+plugins/
+dags/
+__pycache__/
+*.pyc

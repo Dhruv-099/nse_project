@@ -1,0 +1,7 @@
+# Pin the base image's Airflow version so any dependency conflict raised by
+# the provider below is a loud pip error, not a silent up/downgrade.
+# https://airflow.apache.org/docs/docker-stack/build.html
+apache-airflow==3.4.0
+
+# ClickHouse connection/hook (HTTP, via clickhouse-connect).
+apache-airflow-providers-clickhousedb==1.0.1
