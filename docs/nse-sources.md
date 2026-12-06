@@ -18,7 +18,22 @@ Probed from the VM on 2026-12-06 with curl (browser User-Agent, `Referer: https:
 
 **Jan to Jul 2024 exist in both formats**, which gives real data to reconcile the two parsers against.
 
-Legacy columns (2000/2006): `SYMBOL,SERIES,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP,` (trailing comma = empty last column). By 2024 `TOTALTRADES,ISIN` are appended, so the legacy era has sub-versions; find the exact switch date when writing the parser. `TIMESTAMP` is `D-MON-YYYY` (`2-JAN-2006`).
+Legacy columns (2000/2006): `SYMBOL,SERIES,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP,` (trailing comma = empty last column). `TIMESTAMP` is `D-MON-YYYY` (`2-JAN-2006`).
+
+**Equities format versions, from running the parser over every stored file** (`scripts/audit_cm.py`, 6,451 files, Dec 2000 to Dec 2026, 0 parse errors; parser in `src/nse_lake/parsers/cm.py`):
+
+| Version | Dates | Header |
+| --- | --- | --- |
+| `cm_legacy_v1` | .. 2011-06-21 | 11 columns above |
+| `cm_legacy_v2` | 2011-06-22 .. 2024-07-05 | adds `TOTALTRADES,ISIN` |
+| `cm_udiff_v1` | 2024-01-01 .. 2024-06-20 | UDiFF, reserved columns `Rsvd01..Rsvd04`, header ends with a comma but rows do not |
+| `cm_udiff_v2` | 2024-06-21 .. | UDiFF, `Rsvd1..Rsvd4` |
+
+- Legacy and UDiFF agree on every row and field on 2024-06-28 (2,765 rows); turnover is in rupees in both.
+- 2020-07-13 writes `TIMESTAMP` with a two-digit year (`13-Jul-20`) and nests the CSV inside the zip as `cm13JUL2020bhav.csv/cm13JUL2020bhav.csv`.
+- No last traded price: legacy writes `LAST=0`, UDiFF leaves `LastPric` blank (seen on NCD series). Parsed as `None`.
+- Special Sunday sessions are small, complete files: 2010-05-16 (7 rows), 2012-11-11 (14 rows).
+- Real data that validation must tolerate (counts over all files): 555 rows with open/high/low = 0 but a close and volume (no normal-market trade, mostly `BE`); 219 rows with close outside [low, high] (mostly the `T0` series from 2024); 11 rows with `prev_close` = 0 (new listings); 2 rows where turnover/volume falls outside [low, high]. No duplicate (symbol, series), no negative prices, no high < low, no zero-volume rows.
 
 UDiFF columns (shared with F&O): `TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,Rmks,Rsvd1..4`. Dates ISO.
 
@@ -70,7 +85,7 @@ Zipped per day: legacy CM 26–108 KB, UDiFF CM ~208 KB, legacy F&O ~600 KB, UDi
 
 ## Still open
 
-- Start dates for `sec_bhavdata_full`, `ind_close_all`, MTO; legacy CM sub-version switch date (when `TOTALTRADES,ISIN` appear).
+- Start dates for `sec_bhavdata_full`, `ind_close_all`, MTO (the backfill finds them).
 - Corporate actions: Q1 2005 returned only 12 rows, all of 1998 returned 242. Check year-by-year counts for gaps before trusting older adjusted prices.
 - Bulk/block deals: earliest available date (2005-01-03 confirmed).
 - Whether to pull corporate actions as JSON or with `&csv=true` too (JSON was uncapped here, but the deals API shows NSE caps some JSON).
@@ -83,8 +98,11 @@ Real files from the probe, unchanged, under NSE's own file names. **Data is neve
 | File | Format era | Trade date |
 | --- | --- | --- |
 | `cm03JAN2000bhav.csv.zip`, `cm02JAN2006bhav.csv.zip` | CM legacy, original 11 columns | 2000-01-03, 2006-01-02 |
-| `cm28JUN2024bhav.csv.zip` | CM legacy, with `TOTALTRADES,ISIN` | 2024-06-28 |
-| `BhavCopy_NSE_CM_0_0_0_20261204_F_0000.csv.zip` | CM UDiFF | 2026-12-04 |
+| `cm11NOV2012bhav.csv.zip` | CM legacy v2, Sunday special session (14 rows) | 2012-11-11 |
+| `cm13JUL2020bhav.csv.zip` | CM legacy v2, two-digit year, nested zip path | 2020-07-13 |
+| `BhavCopy_NSE_CM_0_0_0_20240101_F_0000.csv.zip` | CM UDiFF v1 (`Rsvd01..`, blank `LastPric`) | 2024-01-01 |
+| `cm28JUN2024bhav.csv.zip`, `BhavCopy_NSE_CM_0_0_0_20240628_F_0000.csv.zip` | CM legacy v2 and UDiFF v2, same day | 2024-06-28 |
+| `BhavCopy_NSE_CM_0_0_0_20261204_F_0000.csv.zip` | CM UDiFF v2 | 2026-12-04 |
 | `fo28JUN2024bhav.csv.zip` | F&O legacy | 2024-06-28 |
 | `BhavCopy_NSE_FO_0_0_0_20261204_F_0000.csv.zip` | F&O UDiFF | 2026-12-04 |
 | `sec_bhavdata_full_04122026.csv`, `MTO_04122026.DAT` | Delivery | 2026-12-04 |
