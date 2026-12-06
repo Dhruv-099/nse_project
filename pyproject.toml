@@ -1,0 +1,13 @@
+[project]
+name = "nse-lake"
+version = "0.1.0"
+description = "NSE end-of-day lakehouse on a homelab: RustFS, Spark, ClickHouse, Airflow"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "live: talks to NSE over the network; run with NSE_LIVE=1",
+]

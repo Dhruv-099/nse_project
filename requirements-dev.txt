@@ -1,0 +1,6 @@
+# Host-side test environment:
+#   python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+#   .venv/bin/pytest
+# requests is pinned to the version inside the Airflow image.
+pytest==9.2.0
+requests==2.34.2
