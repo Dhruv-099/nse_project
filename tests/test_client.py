@@ -12,7 +12,7 @@ import pytest
 import requests
 
 from nse_lake import sources
-from nse_lake.client import FetchFailed, NotPublished, NseClient
+from nse_lake.client import Blocked, FetchFailed, NotPublished, NseClient
 
 FIXTURES = Path(__file__).parent / "fixtures" / "nse"
 CM_ZIP = (FIXTURES / "BhavCopy_NSE_CM_0_0_0_20261204_F_0000.csv.zip").read_bytes()
@@ -105,7 +105,7 @@ def test_gives_up_after_max_retries():
 
 def test_403_is_not_retried():
     client, session, _ = make_client(FakeResponse(403, ERROR_PAGE))
-    with pytest.raises(FetchFailed, match="403"):
+    with pytest.raises(Blocked, match="403"):
         client.fetch(CM)
     assert len(session.calls) == 1
 

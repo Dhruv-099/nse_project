@@ -60,6 +60,10 @@ class FetchFailed(NseError):
     """The download did not succeed after retries, or must not be retried."""
 
 
+class Blocked(FetchFailed):
+    """NSE answered 403: it is refusing this client. Stop all requests."""
+
+
 class _Retryable(Exception):
     """Internal: this attempt failed in a way worth retrying."""
 
@@ -191,7 +195,7 @@ class NseClient:
         if status in RETRY_STATUS:
             raise _Retryable(f"HTTP {status}", wait=_retry_after(resp))
         if status == 403:
-            raise FetchFailed(f"{url}: HTTP 403, NSE is refusing this client; not retrying")
+            raise Blocked(f"{url}: HTTP 403, NSE is refusing this client; not retrying")
         if status not in (200, 206):
             raise FetchFailed(f"{url}: unexpected HTTP {status}")
         if len(resp.content) > self.max_bytes:

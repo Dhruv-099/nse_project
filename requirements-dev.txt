@@ -4,3 +4,4 @@
 # requests is pinned to the version inside the Airflow image.
 pytest==9.2.0
 requests==2.34.2
+boto3==1.43.117

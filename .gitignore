@@ -10,3 +10,6 @@ airflow/config/*
 !airflow/config/.gitkeep
 airflow/plugins/*
 !airflow/plugins/.gitkeep
+
+# Local run state and logs (backfill progress, etc.)
+var/
