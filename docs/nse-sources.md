@@ -6,8 +6,8 @@ Probed from the VM on 2026-12-06 with curl (browser User-Agent, `Referer: https:
 
 - Host for all daily files: `https://nsearchives.nseindia.com`. No cookies needed.
 - **HEAD requests are unreliable**: `content/historical/...` returns 503 to HEAD but 200 to GET. Probe with `GET` + `Range: bytes=0-0` (206 = exists, 404 = missing).
-- `https://www.nseindia.com/` (homepage) returns 403 to curl, so cookie-session tricks against the JSON APIs are fragile. Avoid them where an archive file exists.
-- The holiday API `https://www.nseindia.com/api/holiday-master?type=trading` 301-redirects to `https://www.nseindia.in/...`, which returns JSON without cookies.
+- `https://www.nseindia.com/` (homepage) returns 403 to curl, so cookie sessions are not an option.
+- **JSON APIs need no cookies** (verified 2026-12-06): every `www.nseindia.com/api/...` call 301-redirects to `www.nseindia.in/api/...`, which answers with a browser User-Agent and `Referer` alone. Follow redirects (`curl -L`, `requests` default). Holidays, corporate actions and bulk/block deals all work this way.
 
 ## Equities (CM) bhavcopy: two format eras
 
@@ -41,9 +41,11 @@ Rows: 2024-06-28 legacy 41,519 · 2026-12-04 UDiFF 38,892.
 | --- | --- | --- | --- |
 | Full bhavcopy + delivery | `/products/content/sec_bhavdata_full_{DDMMYYYY}.csv` | CSV, `, ` separated (comma + space) | `SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, CLOSE_PRICE, AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER`. 2020-01-03 exists, 2010-01-04 404: start date TBD |
 | Delivery (MTO) | `/archives/equities/mto/MTO_{DDMMYYYY}.DAT` | 4 header lines, then `20,SrNo,Symbol,Series,Qty,DelivQty,DelivPct` | 2006-01-02 exists. Longer history than `sec_bhavdata_full` |
-| Index close | `/content/indices/ind_close_all_{DDMMYYYY}.csv` | `Index Name,Index Date,Open..,High..,Low..,Closing..,Points Change,Change(%),Volume,Turnover (Rs. Cr.),P/E,P/B,Div Yield`; date `DD-MM-YYYY` | 170 indices on 2026-12-04. 2010-01-04 404: start date TBD |
-| Bulk deals | `/content/equities/bulk.csv` | `Date,Symbol,Security Name,Client Name,Buy/Sell,Quantity Traded,Trade Price / Wght. Avg. Price,Remarks` | **Latest day only**, no date in the URL. History needs another source (TBD) |
+| Index close | `/content/indices/ind_close_all_{DDMMYYYY}.csv` | `Index Name,Index Date,Open..,High..,Low..,Closing..,Points Change,Change(%),Volume,Turnover (Rs. Cr.),P/E,P/B,Div Yield`; date `DD-MM-YYYY` | 170 indices on 2026-12-04. Exists 2015-01-01 and 2018-01-02; 404 on 2012-01-02 and 2010-01-04. **Starts between 2012 and 2015**; exact date TBD |
+| Bulk deals | `/content/equities/bulk.csv` | `Date,Symbol,Security Name,Client Name,Buy/Sell,Quantity Traded,Trade Price / Wght. Avg. Price,Remarks` | Latest day only, no date in the URL. Use the API below for history |
 | Block deals | `/content/equities/block.csv` | same minus `Remarks` | Latest day only |
+| Bulk / block deals history | `www.nseindia.com/api/historicalOR/bulk-block-short-deals?optionType={bulk_deals\|block_deals}&from=DD-MM-YYYY&to=DD-MM-YYYY&csv=true` | UTF-8 BOM, quoted, padded headers (`"Date ",...`); quantities **and prices** use Indian thousands separators (`"2,38,000"`, `"2,216.50"`) | **Must use `&csv=true`.** Without it the JSON response is silently capped at 70 rows, no paging. CSV export verified uncapped: 5-week range = 2,855 rows (max 194/day); 2026-12-04 export = 179 rows, identical to `bulk.csv` after stripping separators. JSON goes back to at least 2005-01-03 |
+| Corporate actions | `www.nseindia.com/api/corporates-corporateActions?index=equities&from_date=DD-MM-YYYY&to_date=DD-MM-YYYY` | JSON list: `symbol,series,comp,isin,faceVal,subject,exDate,recDate,bcStartDate,bcEndDate,ndStartDate,ndEndDate,caBroadcastDate,ind` | History to at least 1998. Not capped: 2015 full year = 1,911 rows. Purpose text is in `subject`, free-form across eras (`"Bonus 1:1 / Face Value Split From Rs 10/- Per Share To Rs 2/- Per Share"`, `"Agm/Dividend - 22%"`); 65 split/bonus rows in 2015 |
 | Holidays | `www.nseindia.in/api/holiday-master?type=trading` | JSON keyed by segment (`CM`, `FO`, ...) | Current year only |
 
 ## Trading calendar: the holiday list is not enough
@@ -69,7 +71,9 @@ Zipped per day: legacy CM 26–108 KB, UDiFF CM ~208 KB, legacy F&O ~600 KB, UDi
 ## Still open
 
 - Start dates for `sec_bhavdata_full`, `ind_close_all`, MTO; legacy CM sub-version switch date (when `TOTALTRADES,ISIN` appear).
-- Historical bulk/block deals and corporate actions source.
+- Corporate actions: Q1 2005 returned only 12 rows, all of 1998 returned 242. Check year-by-year counts for gaps before trusting older adjusted prices.
+- Bulk/block deals: earliest available date (2005-01-03 confirmed).
+- Whether to pull corporate actions as JSON or with `&csv=true` too (JSON was uncapped here, but the deals API shows NSE caps some JSON).
 - Courtesy rate for backfill (2 s/request worked; ~8,000 CM days ≈ 4.5 h).
 
 ## Test fixtures
