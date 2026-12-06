@@ -13,3 +13,7 @@ airflow/plugins/*
 
 # Local run state and logs (backfill progress, etc.)
 var/
+
+# Real NSE test files: never in git (owner rule). Fetch with scripts/fetch_fixtures.py.
+tests/fixtures/nse/*
+!tests/fixtures/nse/SHA256SUMS

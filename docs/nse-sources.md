@@ -78,7 +78,7 @@ Zipped per day: legacy CM 26–108 KB, UDiFF CM ~208 KB, legacy F&O ~600 KB, UDi
 
 ## Test fixtures
 
-Real files from the probe, unchanged, in `tests/fixtures/nse/` under NSE's own file names (`SHA256SUMS` alongside). One per format version:
+Real files from the probe, unchanged, under NSE's own file names. **Data is never committed to git:** the files live in the RustFS bucket `fixtures` (prefix `nse/`) and only `tests/fixtures/nse/SHA256SUMS` is in git. `scripts/fetch_fixtures.py` downloads them into the git-ignored `tests/fixtures/nse/` and checks each against the checksums; tests that need a missing file skip with that hint. One per format version:
 
 | File | Format era | Trade date |
 | --- | --- | --- |

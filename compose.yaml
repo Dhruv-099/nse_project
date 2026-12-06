@@ -85,7 +85,7 @@ services:
       start_period: 20s
 
   rustfs-init:
-    # One-shot: create the two buckets. Re-running is safe (--ignore-existing).
+    # One-shot: create the buckets (fixtures = test files, never in git). Re-running is safe.
     image: rustfs/rc:v0.1.37
     restart: "no"
     depends_on:
@@ -102,7 +102,7 @@ services:
         rc --version
         rc alias set rustfs http://rustfs:9000 "$${RUSTFS_ACCESS_KEY}" "$${RUSTFS_SECRET_KEY}" \
           --region us-east-1 --bucket-lookup path
-        for bucket in raw clean; do
+        for bucket in raw clean fixtures; do
           rc bucket create "rustfs/$${bucket}" --ignore-existing
         done
         rc bucket list rustfs/

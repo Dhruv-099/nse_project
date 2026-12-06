@@ -1,11 +1,9 @@
 from datetime import date
-from pathlib import Path
 
 import pytest
 
+from fixture_files import fixture_path
 from nse_lake import sources
-
-FIXTURES = Path(__file__).parent / "fixtures" / "nse"
 
 
 # Each fixture was downloaded from the URL the builder must produce, and is
@@ -27,7 +25,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "nse"
 def test_filename_matches_real_fixture(builder, day, fmt):
     src = builder(day)
     assert src.fmt == fmt
-    assert (FIXTURES / src.filename).is_file(), src.filename
+    fixture_path(src.filename)  # skips if the fixture has not been fetched
     assert src.url.endswith("/" + src.filename)
 
 

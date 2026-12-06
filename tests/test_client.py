@@ -1,23 +1,23 @@
 """NseClient behaviour, with no network.
 
-Response bodies are the real NSE files in tests/fixtures/nse; the only
+Response bodies are the real NSE fixture files (fetched from RustFS, not in
+git; see fixture_files.py); the only
 non-NSE bodies are error pages, which carry no market data.
 """
 
 import hashlib
 from datetime import date
-from pathlib import Path
 
 import pytest
 import requests
 
+from fixture_files import fixture_bytes
 from nse_lake import sources
 from nse_lake.client import Blocked, FetchFailed, NotPublished, NseClient
 
-FIXTURES = Path(__file__).parent / "fixtures" / "nse"
-CM_ZIP = (FIXTURES / "BhavCopy_NSE_CM_0_0_0_20261204_F_0000.csv.zip").read_bytes()
-HOLIDAYS = (FIXTURES / "holiday-master_trading_2026.json").read_bytes()
-SEC_FULL = (FIXTURES / "sec_bhavdata_full_04122026.csv").read_bytes()
+CM_ZIP = fixture_bytes("BhavCopy_NSE_CM_0_0_0_20261204_F_0000.csv.zip", module_level=True)
+HOLIDAYS = fixture_bytes("holiday-master_trading_2026.json", module_level=True)
+SEC_FULL = fixture_bytes("sec_bhavdata_full_04122026.csv", module_level=True)
 ERROR_PAGE = b"<!DOCTYPE html><html><title>Nse India</title>Unable to process</html>"
 
 CM = sources.cm_bhavcopy(date(2026, 12, 4))
