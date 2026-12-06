@@ -1,0 +1,89 @@
+# NSE data sources: what was verified
+
+Probed from the VM on 2026-12-06 with curl (browser User-Agent, `Referer: https://www.nseindia.com/`, 2 s between requests). Samples in this doc come from real downloaded files. Resolves part of open decision 1 and decision 5 in `project.md`.
+
+## Access rules learned
+
+- Host for all daily files: `https://nsearchives.nseindia.com`. No cookies needed.
+- **HEAD requests are unreliable**: `content/historical/...` returns 503 to HEAD but 200 to GET. Probe with `GET` + `Range: bytes=0-0` (206 = exists, 404 = missing).
+- `https://www.nseindia.com/` (homepage) returns 403 to curl, so cookie-session tricks against the JSON APIs are fragile. Avoid them where an archive file exists.
+- The holiday API `https://www.nseindia.com/api/holiday-master?type=trading` 301-redirects to `https://www.nseindia.in/...`, which returns JSON without cookies.
+
+## Equities (CM) bhavcopy: two format eras
+
+| Era | URL | Coverage verified |
+| --- | --- | --- |
+| Legacy | `/content/historical/EQUITIES/{YYYY}/{MON}/cm{DD}{MON}{YYYY}bhav.csv.zip` (MON upper-case, e.g. `JUN`) | 1994-11-03 to 2024-07-05; 404 from 2024-07-12 |
+| UDiFF | `/content/cm/BhavCopy_NSE_CM_0_0_0_{YYYYMMDD}_F_0000.csv.zip` | 2024-01-01 to today; 404 on 2023-12-29 |
+
+**Jan to Jul 2024 exist in both formats**, which gives real data to reconcile the two parsers against.
+
+Legacy columns (2000/2006): `SYMBOL,SERIES,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP,` (trailing comma = empty last column). By 2024 `TOTALTRADES,ISIN` are appended, so the legacy era has sub-versions; find the exact switch date when writing the parser. `TIMESTAMP` is `D-MON-YYYY` (`2-JAN-2006`).
+
+UDiFF columns (shared with F&O): `TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,Rmks,Rsvd1..4`. Dates ISO.
+
+Row counts: 2000-01-03: 1188 · 2006-01-02: 876 · 2024-06-28: 2765 · 2026-12-04: 3732.
+
+## F&O bhavcopy
+
+| Era | URL | Coverage verified |
+| --- | --- | --- |
+| Legacy | `/content/historical/DERIVATIVES/{YYYY}/{MON}/fo{DD}{MON}{YYYY}bhav.csv.zip` | 2000-06-12 and 2024-06-28 exist; 404 on 2024-07-12 |
+| UDiFF | `/content/fo/BhavCopy_NSE_FO_0_0_0_{YYYYMMDD}_F_0000.csv.zip` | 2024-01-01 onward; 404 on 2023-01-03 |
+
+Legacy columns: `INSTRUMENT,SYMBOL,EXPIRY_DT,STRIKE_PR,OPTION_TYP,OPEN,HIGH,LOW,CLOSE,SETTLE_PR,CONTRACTS,VAL_INLAKH,OPEN_INT,CHG_IN_OI,TIMESTAMP,`. Futures use `STRIKE_PR=0`, `OPTION_TYP=XX`. **Units differ from UDiFF** (`VAL_INLAKH` = value in lakh vs `TtlTrfVal` in rupees; `CONTRACTS` vs `TtlTradgVol`); confirm on the overlap period before mapping.
+
+Rows: 2024-06-28 legacy 41,519 · 2026-12-04 UDiFF 38,892.
+
+## Other datasets
+
+| Dataset | URL | Format | Notes |
+| --- | --- | --- | --- |
+| Full bhavcopy + delivery | `/products/content/sec_bhavdata_full_{DDMMYYYY}.csv` | CSV, `, ` separated (comma + space) | `SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, CLOSE_PRICE, AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER`. 2020-01-03 exists, 2010-01-04 404: start date TBD |
+| Delivery (MTO) | `/archives/equities/mto/MTO_{DDMMYYYY}.DAT` | 4 header lines, then `20,SrNo,Symbol,Series,Qty,DelivQty,DelivPct` | 2006-01-02 exists. Longer history than `sec_bhavdata_full` |
+| Index close | `/content/indices/ind_close_all_{DDMMYYYY}.csv` | `Index Name,Index Date,Open..,High..,Low..,Closing..,Points Change,Change(%),Volume,Turnover (Rs. Cr.),P/E,P/B,Div Yield`; date `DD-MM-YYYY` | 170 indices on 2026-12-04. 2010-01-04 404: start date TBD |
+| Bulk deals | `/content/equities/bulk.csv` | `Date,Symbol,Security Name,Client Name,Buy/Sell,Quantity Traded,Trade Price / Wght. Avg. Price,Remarks` | **Latest day only**, no date in the URL. History needs another source (TBD) |
+| Block deals | `/content/equities/block.csv` | same minus `Remarks` | Latest day only |
+| Holidays | `www.nseindia.in/api/holiday-master?type=trading` | JSON keyed by segment (`CM`, `FO`, ...) | Current year only |
+
+## Trading calendar: the holiday list is not enough
+
+Verified against UDiFF CM files:
+
+| Date | Holiday list says | File exists |
+| --- | --- | --- |
+| Sun 2026-02-01 (Budget) | not listed (weekend) | **yes** |
+| Sun 2026-11-08 (Diwali, Muhurat) | holiday | **yes** |
+| Sat 2026-12-05 | not listed (weekend) | no |
+| Tue 2026-11-24 | holiday | no |
+
+Proposed rule:
+- **Expected trading day** = weekday not in the holiday list. Missing file = failure, retry (per `project.md` §7).
+- **Any other day** = check once. File present means ingest it (special session). 404 means no trading, logged as `skipped`, not a failure.
+- **Backfill**: the holiday API only covers the current year, so for history the archive itself is the calendar. Probe each calendar day; 404 on a past date = no trading. Cross-check gaps against MTO / index files.
+
+## Size (revises `project.md` §9)
+
+Zipped per day: legacy CM 26–108 KB, UDiFF CM ~208 KB, legacy F&O ~600 KB, UDiFF F&O ~1.2 MB. Rough totals: all CM history 1994–2026 (~8,000 days) under 1 GB; 3 years F&O ~0.9 GB. The 30 GB raw estimate is far too high; disk is not the constraint for ingest.
+
+## Still open
+
+- Start dates for `sec_bhavdata_full`, `ind_close_all`, MTO; legacy CM sub-version switch date (when `TOTALTRADES,ISIN` appear).
+- Historical bulk/block deals and corporate actions source.
+- Courtesy rate for backfill (2 s/request worked; ~8,000 CM days ≈ 4.5 h).
+
+## Test fixtures
+
+Real files from the probe, unchanged, in `tests/fixtures/nse/` under NSE's own file names (`SHA256SUMS` alongside). One per format version:
+
+| File | Format era | Trade date |
+| --- | --- | --- |
+| `cm03JAN2000bhav.csv.zip`, `cm02JAN2006bhav.csv.zip` | CM legacy, original 11 columns | 2000-01-03, 2006-01-02 |
+| `cm28JUN2024bhav.csv.zip` | CM legacy, with `TOTALTRADES,ISIN` | 2024-06-28 |
+| `BhavCopy_NSE_CM_0_0_0_20261204_F_0000.csv.zip` | CM UDiFF | 2026-12-04 |
+| `fo28JUN2024bhav.csv.zip` | F&O legacy | 2024-06-28 |
+| `BhavCopy_NSE_FO_0_0_0_20261204_F_0000.csv.zip` | F&O UDiFF | 2026-12-04 |
+| `sec_bhavdata_full_04122026.csv`, `MTO_04122026.DAT` | Delivery | 2026-12-04 |
+| `ind_close_all_04122026.csv` | Index close | 2026-12-04 |
+| `bulk_20261204.csv`, `block_20261204.csv` | Bulk/block deals (renamed: NSE's name carries no date) | 2026-12-04 |
+| `holiday-master_trading_2026.json` | Holiday API response | 2026 |
