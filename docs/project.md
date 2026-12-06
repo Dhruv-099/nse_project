@@ -1,6 +1,6 @@
 # NSE Lakehouse on the Homelab
 
-Date: 2026-11-15 · Status: draft for approval · Combines `homelab-data-platform.md` (brief by @charlie, 2026-11-10, originally `Homelab Data Platform Stack & NSE Bhavcopy Project.md`) and `design.md` (design, 2026-11-14)
+Date: 2026-11-15, updated 2026-12-06 · Status: approved, in build (Phase 2) · Combines `homelab-data-platform.md` (brief by @charlie, 2026-11-10, originally `Homelab Data Platform Stack & NSE Bhavcopy Project.md`) and `design.md` (design, 2026-11-14)
 
 ## 1. Purpose
 
@@ -36,7 +36,11 @@ The owner and Claude build it together, over VS Code Remote-SSH on the VM, with 
 5. Bulk and block deals.
 6. Corporate actions (splits, bonuses, dividends), used to build adjusted price series.
 
-**Targets (to be confirmed against what NSE's archives provide):** equities as far back as the archive allows (aim for about 20 years), F&O 3 years first and then extended, other datasets as far back as they are published.
+**Targets (verified against NSE's archives, 2026-12-06; details in `nse-sources.md`):** full published history for every dataset (owner decision, 2026-12-06):
+- Equities from 1994-11-03, NSE's first trading day.
+- F&O from 2000-06-12 (full history, not 3 years: disk use turned out small).
+- Corporate actions from 1994; bulk and block deals from 2000 or their first published month.
+- Index, MTO and full bhavcopy from each one's first published day, found by the backfill.
 
 ## 3. Goals, non-goals, anti-goals
 
@@ -62,10 +66,11 @@ The owner and Claude build it together, over VS Code Remote-SSH on the VM, with 
 
 ## 4. Constraints
 
-- **Host:** one Ubuntu VM on the Proxmox EliteDesk, hostname `spark`, LAN address 192.168.1.15, user `dhruv`, separate from AdGuard Home and Nginx Proxy Manager on `containers.bobalhouse`. Currently 11 GiB RAM (about 9.8 GiB available with nothing running) and a 95 GB root volume with about 82 GB free. Docker 29.9.3 and Compose v5.7.1 are installed. vCPU count not yet checked. The brief's ideal was 16 GB, 4+ vCPUs and 100 GB disk.
+- **Host:** one Ubuntu VM on the Proxmox EliteDesk, hostname `spark`, LAN address 192.168.1.15, user `dhruv`, separate from AdGuard Home and Nginx Proxy Manager on `containers.bobalhouse`. 11 GiB RAM, 4 vCPUs (AMD Ryzen 5 PRO 3400G), a 100 GiB virtual disk fully allocated to a 95 GB root volume, and a 4 GB swap file. Docker 29.9.3 and Compose v5.7.1. The brief's ideal was 16 GB, 4+ vCPUs and 100 GB disk.
+- **Power:** the host has no UPS and the VM is sometimes hard-stopped (power cuts, manual). Every stage must survive an interrupted run: the raw backfill resumes from its state file, and reruns are idempotent.
 - **RAM is the binding constraint.** Component estimates add up to roughly 10–13 GB if everything runs at once.
 - **Network:** LAN-only. UIs (Airflow, RustFS console, Grafana) go through Nginx Proxy Manager on internal hostnames. Nothing goes through cloudflared (if that ever changes, put auth in front first).
-- **NSE access:** NSE blocks plain scripted requests. Use a browser-like User-Agent, a low request rate, retries with backoff, and cache every downloaded file in RustFS so it is fetched once.
+- **NSE access:** verified 2026-12-06. A browser-like User-Agent and an NSE `Referer` are enough; no cookies. At most 1 request per second (owner decision), retries with backoff, stop on HTTP 403, and every file cached in `raw/` so it is fetched once. Implemented in `src/nse_lake/client.py`.
 - **Image versions pinned**, especially RustFS (1.0 is new).
 - **Secrets** live in `.env` (git-ignored), never in committed files.
 
@@ -115,24 +120,27 @@ NSE site → Airflow (download) → RustFS raw/  → validate → Spark → Rust
 Airflow triggers every hop and writes load_log.
 ```
 
-**Buckets and layout**
-- `raw/<dataset>/date=YYYY-MM-DD/<original file>`: unchanged downloads, kept zipped as published.
+**Buckets and layout** (implemented in `src/nse_lake/raw_store.py`)
+- `raw/<dataset>/date=YYYY-MM-DD/<NSE file name>`: per-day files, unchanged and kept zipped as published. Datasets: `cm_bhavcopy`, `fo_bhavcopy`, `mto`, `sec_bhavdata_full`, `ind_close_all`.
+- `raw/<dataset>/month=YYYY-MM/<file>`: data NSE serves by date range (`corporate_actions`, `bulk_deals`, `block_deals`), fetched one complete month per file. Corporate actions are selected by ex-date.
+- Each raw object carries its source URL, SHA-256, fetch time and parser format as S3 metadata.
 - `clean/<dataset>/date=YYYY-MM-DD/`: Spark output as Parquet, partitioned by date.
-- Example for equities: `raw/bhavcopy/date=YYYY-MM-DD/` and `clean/bhavcopy/` (the brief's original names).
-- Corporate actions are stored by announcement date, not trade date.
 
 **Idempotency rule:** every stage can be rerun for a date and produce the same result. Raw: overwrite the same key. Spark: overwrite the date partition. ClickHouse: replace the date's data (drop and re-insert the partition, or `ReplacingMergeTree` with a version column). The builder picks one, documents it and tests a double run.
 
 ## 7. Pipeline stages (per dataset, per trading day)
 
-1. **Ingest:** download after market close, write unchanged to `raw/`. Skip weekends and exchange holidays using NSE's holiday list, not a hard-coded one. A missing file on a trading day is a failure to retry, not a silent skip.
+1. **Ingest:** after market close, use the file in `raw/` if it is there; otherwise download it and write it unchanged. NSE's holiday list alone is wrong in both directions (Sunday Budget sessions, Muhurat trading on a listed holiday), so:
+   - an expected trading day (a weekday not in the holiday list) with no file is a failure to retry, not a silent skip;
+   - any other day is checked once and ingested if a file exists;
+   - for history, the equities archive itself is the calendar.
 2. **Validate:** row count in an expected range, required columns present, no duplicate keys, prices positive, high ≥ low, plus dataset-specific checks (for example, option rows have a strike and type). Failure fails the run, writes `load_log` and alerts.
 3. **Transform (Spark):** parse types, standardise symbols and series, compute daily return and turnover where relevant, write Parquet to `clean/`.
 4. **Load:** insert the day into ClickHouse.
 5. **Aggregate:** materialized views (or dbt) for returns and breadth; derivatives joined to equities.
 6. **Serve:** Grafana reads ClickHouse.
 
-**Format risk.** NSE changed the equities bhavcopy format in 2024, and older years use older formats. Each dataset gets its own parser with a version switch by date. No parser is written until its source URL and columns are verified on NSE's site.
+**Format risk.** NSE moved equities and F&O bhavcopies to the UDiFF format from 2024-01-01 (legacy files stop after 2024-07-05; the overlap is used to reconcile parsers). The legacy equities file also gained `TOTALTRADES,ISIN` columns at some point. Each dataset gets its own parser with a version switch by date. Source URLs and columns are verified in `nse-sources.md`, with one real fixture per format in `tests/fixtures/nse/`.
 
 ## 8. ClickHouse model
 
@@ -153,19 +161,19 @@ Grain and ordering are starting points; the builder refines them against real co
 
 **Corporate actions are the riskiest part.** NSE publishes splits and bonuses as announcement text (for example a "purpose" string like "Bonus 1:1"). A parser turns the text into adjustment factors. Rows the parser cannot read are written with `parse_status = 'review'` and listed on a dashboard panel; they are never silently dropped or guessed. Adjusted prices are built only from cleanly parsed rows, and the dashboard shows how many are unresolved.
 
-## 9. Resource plan (11 GiB RAM, 95 GB disk)
+## 9. Resource plan (11 GiB RAM, 4 vCPU, 95 GB disk)
 
 | Component | Rough RAM (estimates, to be measured) |
 | --- | --- |
-| Airflow (LocalExecutor rather than Celery, with Postgres metadata DB) | 3 GB (brief: 3–4 GB) |
+| Airflow (LocalExecutor rather than Celery, with Postgres metadata DB) | 3 GB (brief: 3–4 GB). Measured idle 2026-12-06: ~1.1 GB for 4 Airflow services + 70 MB Postgres |
 | Spark master + 1 worker, on demand | 3–4 GB, only during transforms; cap executor memory, start near 2 GB and tune from real runs |
-| ClickHouse | 2–3 GB (brief: 2–4 GB); set the memory limit explicitly (start near 3 GB) |
-| RustFS | ~1 GB |
+| ClickHouse | 2–3 GB (brief: 2–4 GB); container limit set to 3 GB. Measured idle: ~270 MB. Server logging capped in `clickhouse/config.d/nse.xml` (the image default logged at trace and grew system tables by 7 GB in two weeks) |
+| RustFS | ~1 GB. Measured during the backfill: ~200 MB |
 | Grafana | under 0.5 GB |
 
 - Spark is started by a DAG task or manually for the transform step, not left running.
-- Add 2–4 GB swap as a safety net.
-- **Disk:** estimated 45–60 GB for 20 years of equities plus 5 years of F&O and the smaller datasets (raw 30 GB, Parquet 6 GB, ClickHouse 7 GB, estimated), plus Docker images and logs. Start with 3 years of F&O, measure real disk use per year, and extend history only if it fits with headroom. Growing the Proxmox disk later is an option.
+- Swap: a 4 GB swap file is in place.
+- **Disk:** the original 45–60 GB estimate was far too high. Raw files are 26 KB–1.2 MB per day per dataset; the full history of every dataset is expected at about 7 GB raw (mostly F&O), to be confirmed when the backfill ends. Docker images are ~6 GB. About 72 GB was free when the backfill started, so the disk does not need to grow.
 - Take a Proxmox snapshot before each phase.
 
 ## 10. Dashboards and alerts
@@ -184,9 +192,13 @@ Grain and ordering are starting points; the builder refines them against real co
 ```
 nse_project/
   compose.yaml            .env (git-ignored)     .env.example
+  pyproject.toml          requirements-dev.txt   (host test venv: .venv/)
+  src/nse_lake/           shared pipeline code, mounted read-only into Airflow
   airflow/dags/ plugins/  spark/jobs/
-  clickhouse/init/        grafana/provisioning/
-  tests/                  docs/
+  clickhouse/init/ config.d/   grafana/provisioning/
+  scripts/                one-off and operational scripts (backfill, checks)
+  tests/ fixtures/nse/    docs/
+  var/                    local run state and logs (git-ignored)
 ```
 
 Version control from the first commit. A CI step that lints the DAGs and runs a test DAG is a stretch goal.
@@ -197,6 +209,10 @@ Each phase ends with something working and verified, so the project is useful ev
 
 - [x] **1. Foundation:** (VM and Docker already in place) compose with RustFS (`raw`, `clean` buckets, access key), ClickHouse (init DDL, `eq_daily`) and Airflow (LocalExecutor, connections to RustFS and ClickHouse). Check S3 access from boto3.
 - [ ] **2. Equities, no Spark:** DAG downloads one day to RustFS, validates with clear failure messages, loads ClickHouse with a Python task, writes `load_log` on every run.
+  - [x] NSE sources verified for all datasets (`docs/nse-sources.md`), real fixtures per format
+  - [x] Download client, raw store, URL builders (`src/nse_lake/`), 28 unit + 3 live tests
+  - [x] Full-history raw backfill for all datasets (`scripts/backfill_raw.py`, started 2026-12-06)
+  - [ ] Equities parsers (3 formats), validation rules, `eq_daily` columns, `load_log`, loader, DAG, double-run test
 - [ ] **3. Spark:** master and worker; PySpark job reads raw from RustFS via `s3a` (needs `hadoop-aws` and AWS SDK jars matching the Spark version, and path-style access) and writes partitioned Parquet; Airflow triggers it; ClickHouse loads from Parquet. Then backfill equities over multiple years and measure.
 - [ ] **4. F&O:** ingest, validate, transform, load, join to equities. Start with 3 years.
 - [ ] **5. Supporting datasets:** delivery, index, bulk and block deals.
@@ -216,17 +232,19 @@ If RustFS has an S3 compatibility problem that blocks Spark or ClickHouse, fall 
 
 ## 14. Decisions left open (resolve during the build)
 
-1. Exact NSE download URLs, file names and columns for each dataset and format era, and how far back each archive goes.
+1. ~~Exact NSE download URLs, file names and columns.~~ Resolved: `nse-sources.md`. Still open: when the legacy equities file gained `TOTALTRADES,ISIN`.
 2. Alert channel (Teams, Telegram, email).
-3. vCPU count of the VM, and whether to grow the disk before the full backfill. Related open question from the brief: how much RAM the EliteDesk has free after current Proxmox guests.
-4. ClickHouse idempotency method (partition replace vs `ReplacingMergeTree`).
-5. Holiday calendar source and how the DAG handles NSE special sessions.
+3. ~~vCPU count and disk growth.~~ Resolved: 4 vCPUs; disk does not need to grow. Still open from the brief: how much RAM the EliteDesk has free after current Proxmox guests.
+4. ClickHouse idempotency method. Recommended: delete-then-insert per trade date. To confirm in Phase 2.
+5. ~~Holiday calendar and special sessions.~~ Resolved: see section 7, stage 1.
 6. Hostnames for the Nginx Proxy Manager entries.
 
 ## 15. Calls made in this design (to be checked by the owner)
 
 - Corporate actions with unparseable text are quarantined for review instead of guessed.
-- F&O history starts at 3 years and is extended only after disk use is measured.
+- ~~F&O history starts at 3 years.~~ Changed by the owner 2026-12-06: full history for every dataset.
+- NSE requests at most 1 per second (owner, 2026-12-06).
+- Range datasets (corporate actions, bulk and block deals) are stored one complete month per raw file; the current month is left to the daily DAG.
 - Spark runs on demand, not continuously.
 - One repo, one Compose file, on the VM.
 - A ClickHouse vs TimescaleDB comparison is optional and uses real data only.
