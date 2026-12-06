@@ -114,6 +114,10 @@ services:
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./clickhouse/init:/docker-entrypoint-initdb.d:ro
+      - ./clickhouse/config.d/nse.xml:/etc/clickhouse-server/config.d/nse.xml:ro
+    # Give ClickHouse time to flush and finish merges on a clean stop
+    # (Docker's default is 10 s before SIGKILL).
+    stop_grace_period: 60s
     ports:
       # Native 9000 is taken by RustFS on the host, so publish it as 9002.
       - "${BIND_HOST:-127.0.0.1}:8123:8123"

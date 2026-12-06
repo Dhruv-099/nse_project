@@ -1,0 +1,39 @@
+<!--
+  Server overrides for the homelab. Mounted as one file so the image's own
+  config.d/docker_related_config.xml stays in place.
+
+  Why: the image default logs at "trace" and keeps every system log table
+  forever. On an empty warehouse that wrote ~1 GB of log file every 45 min
+  and grew the system log tables to 7 GB in two weeks.
+-->
+<clickhouse>
+    <logger>
+        <level>warning</level>
+        <size>100M</size>
+        <count>3</count>
+    </logger>
+
+    <!-- Not needed here: sampling profiler, per-processor profiling, and the
+         server log copied into a table (the log file above already has it). -->
+    <trace_log remove="1"/>
+    <processors_profile_log remove="1"/>
+    <text_log remove="1"/>
+
+    <!-- Kept, with a retention limit. query_log and part_log help when
+         debugging loads; metric logs feed later health dashboards. -->
+    <query_log>
+        <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+    </query_log>
+    <part_log>
+        <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+    </part_log>
+    <metric_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </metric_log>
+    <asynchronous_metric_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </asynchronous_metric_log>
+    <background_schedule_pool_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </background_schedule_pool_log>
+</clickhouse>
