@@ -83,13 +83,30 @@ Proposed rule:
 
 Zipped per day: legacy CM 26–108 KB, UDiFF CM ~208 KB, legacy F&O ~600 KB, UDiFF F&O ~1.2 MB. Rough totals: all CM history 1994–2026 (~8,000 days) under 1 GB; 3 years F&O ~0.9 GB. The 30 GB raw estimate is far too high; disk is not the constraint for ingest.
 
+## Full-history backfill result (finished 2026-12-07)
+
+Run at 1 request/s (`scripts/backfill_raw.py`); state in `var/backfill_state.jsonl`. About 4.0 GB in `raw/`.
+
+| Dataset | Stored | First date | Gaps at NSE |
+| --- | --- | --- | --- |
+| cm_bhavcopy | 7,980 trading days (3,739 calendar days with no file) | 1994-11-03 | 1995-09-06: empty body (see below) |
+| fo_bhavcopy | 6,567 days, 2.65 GB | 2000-06-12 | 21 days, all in Jul–Sep 2000 |
+| ind_close_all | 3,653 days | 2012-02-21 | 13 days: 2012-11-11, 2013-10-09, 2014-03-19, 2014-12-15, 2015-02-02, 2015-03-12, 2015-03-13, 2015-05-19, 2015-07-08, 2015-09-04, 2015-10-16, 2015-12-01, 2016-06-20 |
+| mto | 6,193 days | 2002-01-01 | 6 days: 2002-03-11, 2002-04-16, 2002-04-24, 2002-09-27, 2002-11-01, 2003-10-25 |
+| sec_bhavdata_full | 1,783 days | 2019-09-30 | none |
+| corporate_actions | 385 months (JSON, uncapped) | 1994-11 | none |
+| bulk_deals / block_deals | 323 months each (CSV export) | 2000-01 | none |
+
+A gap means a 404 on a day the equities file exists. These are left as `missing`, are not retried, and are listed in the summary.
+
+Oddities found:
+- **cm 1995-09-06**: HTTP 200 with a 0-byte body on every try (2026-12-06 and 2026-12-07). Recorded as `empty_at_source`, a terminal status, so reruns skip it.
+- **sec_bhavdata_full 2022-08-08** is an Excel workbook (.xlsx) served under the `.csv` name. It is stored as served, with a `note` in the state file. Its parser must read xlsx or flag it.
+- **Exactly 70 rows** in corporate_actions 2013-11 and 2020-10, and in bulk_deals 2004-07. These were checked by re-fetching each month as two halves: the halves' rows add up to the same 70, so they are genuine, not the API cap. `ind_close_all` 2017 days with 70 rows are just 70 indices in a plain CSV. The cap check now covers API datasets only.
+
 ## Still open
 
-- Start dates for `sec_bhavdata_full`, `ind_close_all`, MTO (the backfill finds them).
 - Corporate actions: Q1 2005 returned only 12 rows, all of 1998 returned 242. Check year-by-year counts for gaps before trusting older adjusted prices.
-- Bulk/block deals: earliest available date (2005-01-03 confirmed).
-- Whether to pull corporate actions as JSON or with `&csv=true` too (JSON was uncapped here, but the deals API shows NSE caps some JSON).
-- Courtesy rate for backfill (2 s/request worked; ~8,000 CM days ≈ 4.5 h).
 
 ## Test fixtures
 

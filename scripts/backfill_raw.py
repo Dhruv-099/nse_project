@@ -48,7 +48,10 @@ CA_FIRST_MONTH = date(1994, 11, 1)
 DEALS_FIRST_MONTH = date(2000, 1, 1)
 RECENT_DAYS = 3
 MAX_CONSECUTIVE_FAILURES = 10
-TERMINAL = {"ok", "not_published", "missing"}
+API_DATASETS = {"corporate_actions", "bulk_deals", "block_deals"}  # JSON/API exports, where NSE caps at 70
+# empty_at_source: NSE answers 200 with an empty body on every try (1995-09-06),
+# set by hand after checking; terminal so reruns stop asking.
+TERMINAL = {"ok", "not_published", "missing", "empty_at_source"}
 
 DAILY = {
     "fo_bhavcopy": sources.fo_bhavcopy,
@@ -101,13 +104,28 @@ class State:
         return {p: r["status"] for (d, p), r in self.last.items() if d == dataset}
 
 
+def body_note(kind: str, content: bytes) -> str | None:
+    """Flag a body that is not what the URL says. Seen: sec_bhavdata_full
+    2022-08-08 is an Excel workbook (.xlsx, a zip) served under a .csv name.
+    The file is kept as NSE sent it; the parser must deal with it."""
+    if kind == "csv" and content.startswith(b"PK"):
+        return "xlsx body under a .csv name"
+    return None
+
+
 def count_rows(kind: str, content: bytes) -> int | None:
-    if kind == "json":
-        data = json.loads(content)
-        return len(data) if isinstance(data, list) else None
-    if kind == "csv":
-        rows = list(csv.reader(io.StringIO(content.decode("utf-8-sig", errors="replace"))))
-        return max(0, len([r for r in rows if r]) - 1)
+    """Rows in a CSV/JSON body, for the summary. Informational only: never
+    raises, so an odd body cannot stop the backfill after it is stored."""
+    try:
+        if kind == "json":
+            data = json.loads(content)
+            return len(data) if isinstance(data, list) else None
+        if kind == "csv" and not content.startswith(b"PK"):
+            text = content.decode("utf-8-sig", errors="replace")
+            rows = list(csv.reader(io.StringIO(text, newline="")))
+            return max(0, len([r for r in rows if r]) - 1)
+    except (ValueError, csv.Error):
+        return None
     return None
 
 
@@ -164,6 +182,10 @@ class Backfill:
         rows = count_rows(source.kind, got.content)
         if rows is not None:
             extra["rows"] = rows
+        note = body_note(source.kind, got.content)
+        if note:
+            extra["note"] = note
+            log.warning("%s %s: %s", dataset, partition, note)
         self.state.record(dataset, partition, "ok", key=key, bytes=len(got.content),
                           sha256=got.sha256, attempts=got.attempts, **extra)
         return "ok"
@@ -281,10 +303,14 @@ def summary(state: State):
         if missing:
             log.info("%-18s missing (%d): %s%s", ds, len(missing), ", ".join(missing[:15]),
                      " ..." if len(missing) > 15 else "")
+        empty = sorted(r["partition"] for r in recs if r["status"] == "empty_at_source")
+        if empty:
+            log.info("%-18s empty at source (%d): %s", ds, len(empty), ", ".join(empty))
         failed = sorted(r["partition"] for r in recs if r["status"] == "failed")
         if failed:
             log.info("%-18s failed (%d): %s", ds, len(failed), ", ".join(failed[:15]))
-        capped = sorted(r["partition"] for r in recs if r.get("rows") == 70)
+        capped = sorted(r["partition"] for r in recs if r.get("rows") == 70) \
+            if ds in API_DATASETS else []
         if capped:
             log.warning("%-18s exactly 70 rows (possible API cap): %s", ds, ", ".join(capped))
 
